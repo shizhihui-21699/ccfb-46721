@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>污水管道纵断面编辑器 · 原生 JS 演示</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header class="toolbar">
+    <div class="brand">
+      <svg class="brand-icon" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+        <path d="M2 17 L7 17 L10 12 L14 12 L17 7 L22 7" fill="none" stroke="#1d4ed8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="7" cy="17" r="2.2" fill="#fff" stroke="#334155" stroke-width="1.6"/>
+        <circle cx="14" cy="12" r="2.2" fill="#fff" stroke="#334155" stroke-width="1.6"/>
+        <circle cx="17" cy="7" r="2.2" fill="#fff" stroke="#dc2626" stroke-width="1.6"/>
+        <path d="M2 21 H22" stroke="#8b6f47" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+      <div class="brand-text">
+        <h1>污水管道纵断面编辑器</h1>
+        <span>市政排水 · 管底拖动 / 坡度埋深联动 / 规范即时校验 · 原生 JavaScript + Canvas</span>
+      </div>
+    </div>
+
+    <div class="tb-group" role="group" aria-label="历史">
+      <button class="btn" id="btnUndo" title="撤销 (Ctrl/⌘+Z)" disabled>
+        <span class="ico">↶</span>撤销
+      </button>
+      <button class="btn" id="btnRedo" title="重做 (Ctrl/⌘+Shift+Z)" disabled>
+        <span class="ico">↷</span>重做
+      </button>
+    </div>
+
+    <div class="tb-group" role="group" aria-label="视图">
+      <button class="btn icon-btn" id="btnZoomOut" title="缩小">－</button>
+      <button class="btn" id="btnFit" title="缩放至全图 (按 0)">适应全图</button>
+      <button class="btn icon-btn" id="btnZoomIn" title="放大">＋</button>
+    </div>
+
+    <div class="tb-group" role="group" aria-label="编辑">
+      <button class="btn" id="btnAddWell" title="进入加井模式后点击管段；也可直接双击管段">
+        <span class="ico">＋</span>添加检查井
+      </button>
+      <button class="btn" id="btnExportPng" title="把当前纵断面导出为 PNG 图片">导出 PNG</button>
+    </div>
+
+    <div class="tb-group" role="group" aria-label="示例数据">
+      <label class="tb-label" for="datasetSelect">演示数据</label>
+      <select id="datasetSelect" class="select">
+        <option value="demo">演示线 · 42 井（含典型问题）</option>
+        <option value="500">性能线 · 500 井</option>
+        <option value="2000">性能线 · 2000 井</option>
+        <option value="5000">性能线 · 5000 井</option>
+      </select>
+    </div>
+
+    <div class="tb-group tb-spacer">
+      <button class="btn" id="btnTogglePanel" title="显示/隐藏右侧检查与属性面板">检查 / 属性</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="canvas-wrap" id="canvasWrap">
+      <canvas id="cv"></canvas>
+
+      <div class="legend" id="legend">
+        <div class="legend-title">图例</div>
+        <div class="legend-row"><span class="sw sw-ground"></span>地面线</div>
+        <div class="legend-row"><span class="sw sw-invert"></span>管底线（可拖动井）</div>
+        <div class="legend-row"><span class="sw sw-crown"></span>管顶线</div>
+        <div class="legend-row"><span class="sw sw-shaft"></span>检查井 / 井室</div>
+        <div class="legend-row"><span class="sw sw-drop"></span>跌水井落差</div>
+        <div class="legend-row"><span class="sw sw-bad"></span>规范问题（标红）</div>
+      </div>
+
+      <div class="mode-hint" id="addHint" hidden>
+        添加井模式：点击要插入检查井的<strong>管段</strong>，新井管底按原管段直线自动插值 · 按 Esc 取消
+      </div>
+
+      <div class="drag-tip" id="dragTip" hidden></div>
+      <div class="toast" id="toast" role="status"></div>
+    </section>
+
+    <aside class="side" id="sidePanel">
+      <nav class="tabs">
+        <button class="tab active" data-tab="issues">检查结果<span class="badge badge-red" id="issueCount">0</span></button>
+        <button class="tab" data-tab="inspector">选中属性</button>
+        <button class="tab" data-tab="params">规范参数</button>
+      </nav>
+
+      <div class="tab-panes">
+        <section class="tab-pane active" id="tab-issues">
+          <div class="issue-summary" id="issueSummary"></div>
+          <div class="issue-list" id="issueList"></div>
+          <div class="help-card">
+            <div class="help-title">操作提示</div>
+            <ul>
+              <li>拖动<strong>井位圆点</strong>改管底标高，自动吸附 <b>1&nbsp;cm</b>，相邻管段坡度、埋深实时联动。</li>
+              <li>井内有偏移/跌水时，拖动井下方的<strong>菱形点</strong>可直接调落差或平接偏移。</li>
+              <li>空白处拖动 = 平移；滚轮 = 以鼠标为中心缩放；双击管段 = 在该处加井。</li>
+              <li>点选管段可改管径；点选井可改地面/管底/井型；<b>Ctrl/⌘+Z</b> 撤销、<b>Ctrl/⌘+Shift+Z</b> 重做。</li>
+              <li>纵断面竖向按高程比例放大显示（工程惯例），右下角状态栏显示横/竖比例尺。</li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="tab-pane" id="tab-inspector">
+          <div id="inspectorBody" class="inspector-body"></div>
+        </section>
+
+        <section class="tab-pane" id="tab-params">
+          <div class="param-card">
+            <div class="param-title">覆土要求</div>
+            <label class="field-row">
+              <span>车行道下管顶最小覆土</span>
+              <span class="num-input"><input type="number" id="minCoverInput" min="0" max="10" step="0.05" value="0.70"><em>m</em></span>
+            </label>
+            <p class="param-note">常见做法：车行道下 ≥ 0.70&nbsp;m，人行道/绿地可按 0.60&nbsp;m 或当地规定。本演示按全线统一值检查。</p>
+          </div>
+
+          <div class="param-card">
+            <div class="param-title">污水管最小设计坡度（常用值）</div>
+            <div class="slope-table" id="slopeTable"></div>
+            <div class="param-actions">
+              <button class="btn btn-small" id="btnResetParams">恢复常用默认值</button>
+            </div>
+            <p class="param-note">参考《室外排水设计标准》GB&nbsp;50014 常用最小坡度表（DN200≈4‰、DN300≈3‰、DN400≈2‰……），实际工程应以现行规范、管材与当地审查要求为准，数值可直接修改。</p>
+          </div>
+
+          <div class="param-card">
+            <div class="param-title">连接与吸附</div>
+            <label class="field-row"><span>标高拖动吸附步长</span><span class="static-val">1 cm（整厘米）</span></label>
+            <label class="field-row"><span>普通井管顶平接容差</span><span class="static-val">0 cm（按整厘米精确比对）</span></label>
+            <p class="param-note">普通检查井上下游宜管顶平接；跌水井允许上下游存在落差，不做平接强制，落差可在井属性中设置或拖菱形点。</p>
+          </div>
+        </section>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <span id="stCoord" class="st-item">桩号 — ｜ 标高 —</span>
+    <span id="stScale" class="st-item">横比例尺 — ｜ 竖比例尺 —</span>
+    <span id="stCounts" class="st-item"></span>
+    <span class="st-spacer"></span>
+    <span id="stFps" class="st-item st-fps"></span>
+    <span class="st-item st-snap">吸附 1 cm</span>
+  </footer>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
